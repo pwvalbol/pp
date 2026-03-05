@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ТМиК — База материалов</title>
+  <link rel="stylesheet" href="../styles/tmik-material.css">
+  <style>
+    /* Дополнительные стили, специфичные для страницы поиска */
+    .search-hero {
+      padding: 32px 0 24px;
+      text-align: center;
+    }
+    .search-hero h1 {
+      font-size: 2rem;
+      font-weight: 800;
+      margin-bottom: 6px;
+    }
+    .search-hero p {
+      color: var(--muted);
+      font-size: .95rem;
+    }
+  </style>
+</head>
+<body>
+
+<!-- ─── Шапка ──────────────────────────────────────────────────────────────── -->
+<header class="site-header">
+  <a class="site-logo" href="material-search.html">
+    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+      <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+      <line x1="12" y1="22.08" x2="12" y2="12"/>
+    </svg>
+    <span>ТМи<span class="site-logo-accent">К</span></span>
+  </a>
+  <div class="site-header-sep"></div>
+  <span class="site-header-sub">База материалов</span>
+</header>
+
+<!-- ─── Основной контент ───────────────────────────────────────────────────── -->
+<main class="main-container">
+
+  <!-- Hero -->
+  <div class="search-hero">
+    <h1>База материалов ТМиК</h1>
+    <p>Поиск по наименованию, коду или стандарту материала</p>
+  </div>
+
+  <!-- Панель поиска -->
+  <div class="search-panel">
+    <div class="search-row">
+      <input
+        id="search-input"
+        class="search-input"
+        type="search"
+        placeholder="Введите название материала, код или стандарт..."
+        autocomplete="off"
+        spellcheck="false"
+      >
+      <button id="search-btn" class="btn btn--primary">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+          <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+        </svg>
+        Найти
+      </button>
+    </div>
+
+    <div class="filters-row">
+      <select id="filter-group" class="filter-select">
+        <option value="">— Все группы —</option>
+      </select>
+      <select id="filter-country" class="filter-select">
+        <option value="">— Все страны/стандарты —</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Таблица результатов -->
+  <div class="results-wrap">
+    <div class="results-header">
+      <span id="results-count">Загрузка...</span>
+    </div>
+
+    <div id="table-wrap">
+      <!-- Заполняется JS -->
+    </div>
+
+    <div id="pagination" class="pagination">
+      <!-- Заполняется JS -->
+    </div>
+  </div>
+
+</main>
+
+<!-- ─── Скрипты ────────────────────────────────────────────────────────────── -->
+<script src="../scripts/tmik-utils.js"></script>
+<script src="../scripts/tmik-api.js"></script>
+<script src="../scripts/tmik-search.js"></script>
+
+</body>
+</html>
