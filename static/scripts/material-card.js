@@ -276,71 +276,87 @@ function renderActiveTab() {
 }
 
 // ─────────────────────────────────────────────────────────────────────
+// PAGED HELPER — minimal flags only (multiple with* together → 500)
+// ─────────────────────────────────────────────────────────────────────
+function pagedMinimal(filters) {
+  return api('/tmik/master-materials/paged', {
+    method: 'POST',
+    body: JSON.stringify({
+      exceptState: 'Archived',
+      paginating: { pageSize: 1, page: 1, filters, sorting: [] },
+      withClasses: true,
+      // All other with* flags deliberately omitted — combining them causes HTTP 500
+    }),
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────
 // LOAD MATERIAL — entry points
 // ─────────────────────────────────────────────────────────────────────
 async function loadDefaultMaterial() {
   showMainSkeleton();
   try {
-    const res = await api('/tmik/master-materials/paged', {
-      method: 'POST',
-      body: JSON.stringify({
-        exceptState: 'Archived',
-        paginating: {
-          pageSize: 1, page: 1,
-          filters: [{ field: 'title', value: DEFAULT_MATERIAL_TITLE, operation: 'CONTAINS' }],
-          sorting: [],
-        },
-        withAnalogs: true, withAttributes: true, withClasses: true,
-        withDefinedBy: true, withElements: true, withMasterMaterials: true,
-        withTargets: true, withTechnologies: true, withTests: true,
-      }),
-    });
+    // Search with minimal paged (withClasses only) — safe
+    const res = await pagedMinimal([
+      { field: 'title', value: DEFAULT_MATERIAL_TITLE, operation: 'CONTAINS' },
+    ]);
 
-    const material = res.data?.[0];
-    if (!material) {
-      showGlobalError('Материал по умолчанию не найден', loadDefaultMaterial);
+    const basic = res.data?.[0];
+    if (!basic) {
+      // Show search UI so user can pick any material
+      showSearchPrompt();
       return;
     }
     const url = new URL(window.location.href);
-    url.searchParams.set('id', material.id);
-    history.replaceState({ id: material.id }, '', url.toString());
+    url.searchParams.set('id', basic.id);
+    history.replaceState({ id: basic.id }, '', url.toString());
 
-    await processLoadedMaterial(material);
+    await loadMaterial(basic.id, basic);
   } catch (err) {
-    showGlobalError(`Ошибка: ${err.message}`, loadDefaultMaterial);
+    showGlobalError(`Ошибка поиска материала: ${err.message}`, loadDefaultMaterial);
   }
 }
 
-async function loadMaterial(id) {
+async function loadMaterial(id, basicHint) {
   if (!id) return;
   state.currentId = id;
   showMainSkeleton();
 
   try {
-    const res = await api('/tmik/master-materials/paged', {
-      method: 'POST',
-      body: JSON.stringify({
-        exceptState: 'Archived',
-        paginating: {
-          pageSize: 1, page: 1,
-          filters: [{ field: 'id', value: id, operation: 'EQUALS' }],
-          sorting: [],
-        },
-        withAnalogs: true, withAttributes: true, withClasses: true,
-        withDefinedBy: true, withElements: true, withMasterMaterials: true,
-        withTargets: true, withTechnologies: true, withTests: true,
-      }),
-    });
-
-    const material = res.data?.[0];
-    if (!material) {
+    // Step 1 — get classes/title via safe paged (if not already known)
+    let basic = basicHint;
+    if (!basic) {
+      const res = await pagedMinimal([{ field: 'id', value: id, operation: 'EQUALS' }]);
+      basic = res.data?.[0];
+    }
+    if (!basic) {
       showGlobalError('Материал не найден', () => loadMaterial(id));
       return;
     }
+
+    // Step 2 — try GET for richer fields (owner, code, policy, density…)
+    // These endpoints may return 404 for some ids — we silently fallback
+    const fullData = await api(`/master-materials/${id}`)
+      .catch(() => api(`/master-materials/master/${id}`))
+      .catch(() => null);
+
+    const material = fullData ? mergeObjects(basic, fullData) : basic;
+
     await processLoadedMaterial(material);
   } catch (err) {
     showGlobalError(`Ошибка загрузки: ${err.message}`, () => loadMaterial(id));
   }
+}
+
+function mergeObjects(base, override) {
+  // Deep merge: override wins, but arrays from base are preserved if override is empty/null
+  const result = { ...base };
+  for (const [k, v] of Object.entries(override)) {
+    if (v == null) continue;
+    if (Array.isArray(v) && v.length === 0 && Array.isArray(base[k]) && base[k].length > 0) continue;
+    result[k] = v;
+  }
+  return result;
 }
 
 async function processLoadedMaterial(material) {
@@ -348,43 +364,84 @@ async function processLoadedMaterial(material) {
   state.currentId       = material.id;
   state.filters         = { tempChip: null, heatTreatment: '', shape: '', property: '' };
 
-  // Update search input
   document.getElementById('materialSearch').value = material.title || '';
 
-  // Render synchronous parts immediately
+  // Render what we have immediately
   renderBreadcrumbs(material);
   renderCardHeader(material);
   renderSidebarSkeleton();
+  document.getElementById('tabContent').innerHTML =
+    '<div class="sk-block" style="height:200px;border-radius:4px;"></div>';
 
-  // Tab skeleton
-  const tabContent = document.getElementById('tabContent');
-  tabContent.innerHTML = `<div class="sk-block" style="height:200px;margin:0;border-radius:4px;"></div>`;
-
-  // Parallel async loads
-  const [mechRes, physRes, analogsRes] = await Promise.allSettled([
-    fetchMechProps(material.id),
-    fetchPhysProps(material.id),
-    api(`/master-materials/${material.id}/analogs`, { method: 'POST', body: '{}' })
-      .catch(() => api(`/master-materials/master/${material.id}/analogs`, { method: 'POST', body: '{}' }))
-      .catch(() => null),
-  ]);
+  // Load all additional data in parallel — each endpoint is independent
+  const [mechRes, physRes, analogsRes, elementsRes, testsRes, techsRes, docsRes] =
+    await Promise.allSettled([
+      fetchEndpoint(material.id, 'mechanical-properties'),
+      fetchEndpoint(material.id, 'physical-properties'),
+      fetchEndpoint(material.id, 'analogs', { method: 'POST', body: '{}' }),
+      fetchEndpoint(material.id, 'elements'),
+      fetchEndpoint(material.id, 'tests'),
+      fetchEndpoint(material.id, 'technologies'),
+      fetchEndpoint(material.id, 'defined-by'),
+    ]);
 
   state.mechProps = mechRes.status === 'fulfilled' ? mechRes.value : null;
   state.physProps = physRes.status === 'fulfilled' ? physRes.value : null;
   state.analogs   = analogsRes.status === 'fulfilled' ? analogsRes.value : null;
 
-  renderSidebar(material, state.analogs);
+  // Merge fetched arrays into material (override empty/null values)
+  const enriched = { ...material };
+  if (elementsRes.status === 'fulfilled' && elementsRes.value) {
+    enriched.elements = normalizeArray(elementsRes.value);
+  }
+  if (testsRes.status === 'fulfilled' && testsRes.value) {
+    enriched.tests = normalizeArray(testsRes.value);
+  }
+  if (techsRes.status === 'fulfilled' && techsRes.value) {
+    enriched.technologies = normalizeArray(techsRes.value);
+  }
+  if (docsRes.status === 'fulfilled' && docsRes.value) {
+    enriched.definedBy = normalizeArray(docsRes.value);
+  }
+
+  state.currentMaterial = enriched;
+
+  renderSidebar(enriched, state.analogs);
   renderActiveTab();
 }
 
-async function fetchMechProps(id) {
-  return api(`/master-materials/${id}/mechanical-properties`)
-    .catch(() => api(`/master-materials/master/${id}/mechanical-properties`));
+// Try /master-materials/{id}/{endpoint} then /master/{id}/{endpoint}
+function fetchEndpoint(id, endpoint, options) {
+  return api(`/master-materials/${id}/${endpoint}`, options)
+    .catch(() => api(`/master-materials/master/${id}/${endpoint}`, options));
 }
 
-async function fetchPhysProps(id) {
-  return api(`/master-materials/${id}/physical-properties`)
-    .catch(() => api(`/master-materials/master/${id}/physical-properties`));
+function fetchMechProps(id) { return fetchEndpoint(id, 'mechanical-properties'); }
+function fetchPhysProps(id)  { return fetchEndpoint(id, 'physical-properties'); }
+
+// Unwrap {data:[...]} or [{...}] or null into an array
+function normalizeArray(val) {
+  if (!val) return [];
+  if (Array.isArray(val)) return val;
+  if (Array.isArray(val.data)) return val.data;
+  return [];
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// SEARCH PROMPT (shown when default material not found)
+// ─────────────────────────────────────────────────────────────────────
+function showSearchPrompt() {
+  document.getElementById('breadcrumbs').innerHTML = '';
+  document.getElementById('cardHeader').innerHTML = `
+    <div style="padding:24px;text-align:center;color:var(--text-secondary);">
+      <div style="font-size:32px;margin-bottom:12px;">🔍</div>
+      <div style="font-size:15px;font-weight:600;color:var(--text-primary);margin-bottom:8px)">Материал не найден</div>
+      <div style="font-size:13px;">Введите название материала в строке поиска выше</div>
+    </div>`;
+  document.getElementById('tabContent').innerHTML  = '';
+  document.getElementById('sidebar').innerHTML     = '';
+  // Focus search
+  document.getElementById('materialSearch').focus();
 }
 
 // ─────────────────────────────────────────────────────────────────────
