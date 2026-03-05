@@ -19,6 +19,150 @@ const TEMP_CHIPS = [
 ];
 
 // ─────────────────────────────────────────────────────────────────────
+// DEMO DATA — fully populated Aluminium 4004 card (no API required)
+// ─────────────────────────────────────────────────────────────────────
+const DEMO_REF = 'SAAB, Product Data Sheet / Available at: www.saab.com, visited 2003';
+
+const DEMO_MATERIAL = {
+  id: 'demo-aluminium-4004',
+  title: 'Aluminium 4004',
+  code: 'MAT-AL4004',
+  type: 'TmikMasterMaterial',
+  lifecycleState: 'Released',
+  policy: 'Restricted',
+  country: 'PROPRIETARY',
+  standard: '',
+  owner: { firstName: 'SAAB', lastName: 'AB', username: 'saab' },
+  classes: [
+    { id: '1', title: 'Цветные Сплавы' },
+    { id: '2', title: 'Алюминий' },
+    { id: '3', title: 'Алюминиевый сплав' },
+  ],
+  // attributes used by sidebar quick-props
+  attributes: [
+    { name: 'Предел текучести, Rp0.2', value: 20, qualifier: 'gte', unit: 'MPa' },
+    { name: 'Предел прочности',         min: 55,  max: 130, unit: 'MPa' },
+    { name: 'Относительное удлинение, A', value: 4, qualifier: 'gte', unit: '%' },
+    { name: 'Модуль упругости',          min: 69,  max: 79,  unit: 'GPa' },
+    { name: 'Плотность',                 min: 2.6, max: 2.9, unit: 'kg/dm³' },
+  ],
+  // chemical composition with CAS numbers
+  elements: [
+    { element: 'Al', value: 99.8, min: 99.8, max: null, nominal: null, base: true,  qualifier: 'gte', casNumber: '7429-90-5', criticalRaw: false, conflictMineral: false },
+    { element: 'Cu', value: 0.03, min: null,  max: 0.03, nominal: null, qualifier: 'lte', casNumber: '7440-50-8', criticalRaw: false, conflictMineral: true  },
+    { element: 'Fe', value: 0.15, min: null,  max: 0.15, nominal: null, qualifier: 'lte', casNumber: '7439-89-6', criticalRaw: false, conflictMineral: false },
+    { element: 'Mg', value: 0.02, min: null,  max: 0.02, nominal: null, qualifier: 'lte', casNumber: '7439-95-4', criticalRaw: false, conflictMineral: true  },
+    { element: 'Mn', value: 0.02, min: null,  max: 0.02, nominal: null, qualifier: 'lte', casNumber: '7439-96-5', criticalRaw: false, conflictMineral: true  },
+    { element: 'Other each', value: 0.02, min: null, max: 0.02, nominal: null, qualifier: 'lte', casNumber: null,          criticalRaw: false, conflictMineral: false },
+    { element: 'Si', value: 0.15, min: null,  max: 0.15, nominal: null, qualifier: 'lte', casNumber: '7440-21-3', criticalRaw: false, conflictMineral: true  },
+    { element: 'Ti', value: 0.02, min: null,  max: 0.02, nominal: null, qualifier: 'lte', casNumber: '7440-32-6', criticalRaw: false, conflictMineral: true  },
+    { element: 'Zn', value: 0.06, min: null,  max: 0.06, nominal: null, qualifier: 'lte', casNumber: '7440-66-6', criticalRaw: false, conflictMineral: false },
+  ],
+  _compositionRef: DEMO_REF,
+  tests: [],
+  technologies: [],
+  definedBy: [{ code: 'SAAB-PDS-2003', name: 'SAAB Product Data Sheet', standard: 'SAAB' }],
+  materials: [],
+  sellers: [{ name: 'SAAB AB', country: 'SE' }],
+  updatedOn: 1648771200000, // 2022-04
+  createdOn: 1041379200000, // 2003-01
+  images: [],
+  density: null,
+  description: null,
+};
+
+// 9 states × 4 properties = 36 mechanical properties
+const DEMO_MECH_PROPS = (() => {
+  const src = DEMO_REF;
+  const rt  = 'комнатная температура';
+  const mkState = (name, form, ht, props) => ({ name, form, heatTreatment: ht, source: src, properties: props.map(p => ({ ...p, tempLabel: rt })) });
+  return [
+    mkState('Ленты; В отожженном состоянии; t = 0.05 – 2.0 mm',            'Ленты',  'В отожженном состоянии',    [
+      { name: 'Предел текучести, Rp0.2',       value: 20,  qualifier: 'gte', unit: 'MPa', note: '' },
+      { name: 'Предел прочности',              min: 55,    max: 85,          unit: 'MPa', note: '' },
+      { name: 'Относительное удлинение, A',    value: 40,  qualifier: 'gte', unit: '%',   note: 'A5; A = 35% for A10' },
+      { name: 'Твердость по Виккерсу (HV)',    min: 15,    max: 25,          unit: '',    note: '' },
+    ]),
+    mkState('Ленты; Упрочненое деформационно; t = 0.05 – 2.0 mm',           'Ленты',  'Упрочненое деформационно', [
+      { name: 'Предел текучести, Rp0.2',       value: 60,  qualifier: 'gte', unit: 'MPa' },
+      { name: 'Предел прочности',              min: 85,    max: 115,         unit: 'MPa' },
+      { name: 'Относительное удлинение, A',    value: 4,   qualifier: 'gte', unit: '%'   },
+      { name: 'Твердость по Виккерсу (HV)',    min: 30,    max: 38,          unit: ''    },
+    ]),
+    mkState('Ленты; Упрочненое деформационно; t = 0.3 – 2.0 mm',            'Ленты',  'Упрочненое деформационно', [
+      { name: 'Предел текучести, Rp0.2',       value: 55,  qualifier: 'gte', unit: 'MPa' },
+      { name: 'Предел прочности',              min: 80,    max: 110,         unit: 'MPa' },
+      { name: 'Относительное удлинение, A',    value: 5,   qualifier: 'gte', unit: '%'   },
+      { name: 'Твердость по Виккерсу (HV)',    min: 28,    max: 36,          unit: ''    },
+    ]),
+    mkState('Листы; В отожженном состоянии; t = 0.15 – 6.0 mm',             'Листы',  'В отожженном состоянии',   [
+      { name: 'Предел текучести, Rp0.2',       value: 20,  qualifier: 'gte', unit: 'MPa' },
+      { name: 'Предел прочности',              min: 55,    max: 85,          unit: 'MPa' },
+      { name: 'Относительное удлинение, A',    value: 35,  qualifier: 'gte', unit: '%'   },
+      { name: 'Твердость по Виккерсу (HV)',    min: 15,    max: 25,          unit: ''    },
+    ]),
+    mkState('Листы; Упрочненое деформационно; t = 0.15 – 3.0 mm',           'Листы',  'Упрочненое деформационно', [
+      { name: 'Предел текучести, Rp0.2',       value: 60,  qualifier: 'gte', unit: 'MPa' },
+      { name: 'Предел прочности',              min: 85,    max: 130,         unit: 'MPa' },
+      { name: 'Относительное удлинение, A',    value: 4,   qualifier: 'gte', unit: '%'   },
+      { name: 'Твердость по Виккерсу (HV)',    min: 30,    max: 40,          unit: ''    },
+    ]),
+    mkState('Листы; Упрочненое деформационно; t = 0.3 – 6.0 mm',            'Листы',  'Упрочненое деформационно', [
+      { name: 'Предел текучести, Rp0.2',       value: 55,  qualifier: 'gte', unit: 'MPa' },
+      { name: 'Предел прочности',              min: 80,    max: 120,         unit: 'MPa' },
+      { name: 'Относительное удлинение, A',    value: 5,   qualifier: 'gte', unit: '%'   },
+      { name: 'Твердость по Виккерсу (HV)',    min: 28,    max: 38,          unit: ''    },
+    ]),
+    mkState('Прутки круглого сечения; Упрочненое деформационно; t = 1.0 – 3.0 mm', 'Прутки', 'Упрочненое деформационно', [
+      { name: 'Предел текучести, Rp0.2',       value: 55,  qualifier: 'gte', unit: 'MPa' },
+      { name: 'Предел прочности',              min: 80,    max: 115,         unit: 'MPa' },
+      { name: 'Относительное удлинение, A',    value: 4,   qualifier: 'gte', unit: '%'   },
+      { name: 'Твердость по Виккерсу (HV)',    min: 28,    max: 36,          unit: ''    },
+    ]),
+    mkState('Трубы круглого сечения; В отожженном состоянии; t = 1.0 – 3.0 mm',    'Трубы',  'В отожженном состоянии',   [
+      { name: 'Предел текучести, Rp0.2',       value: 20,  qualifier: 'gte', unit: 'MPa' },
+      { name: 'Предел прочности',              min: 55,    max: 85,          unit: 'MPa' },
+      { name: 'Относительное удлинение, A',    value: 30,  qualifier: 'gte', unit: '%'   },
+      { name: 'Твердость по Виккерсу (HV)',    min: 15,    max: 25,          unit: ''    },
+    ]),
+    mkState('Трубы круглого сечения; Упрочненое деформационно; t = 1.0 – 3.0 mm',  'Трубы',  'Упрочненое деформационно', [
+      { name: 'Предел текучести, Rp0.2',       value: 55,  qualifier: 'gte', unit: 'MPa' },
+      { name: 'Предел прочности',              min: 80,    max: 115,         unit: 'MPa' },
+      { name: 'Относительное удлинение, A',    value: 5,   qualifier: 'gte', unit: '%'   },
+      { name: 'Твердость по Виккерсу (HV)',    min: 28,    max: 36,          unit: ''    },
+    ]),
+  ];
+})();
+
+const DEMO_PHYS_PROPS = [
+  {
+    name: 'Физические свойства',
+    source: DEMO_REF,
+    properties: [
+      { name: 'Модуль упругости',        tempLabel: 'комнатная температура', min: 69, max: 79,  unit: 'GPa'    },
+      { name: 'Плотность',               tempLabel: 'комнатная температура', min: 2.6, max: 2.9, unit: 'kg/dm³' },
+      { name: 'Коэффициент Пуассона',    tempLabel: 'комнатная температура', value: 0.33,        unit: ''       },
+    ],
+  },
+];
+
+const DEMO_ANALOGS = [
+  { id: 'da1',  title: 'EN AW-1080A',    country: 'EU', standard: 'EN 573-3'   },
+  { id: 'da2',  title: 'AA 1080A',       country: 'USA', standard: 'ASTM B209' },
+  { id: 'da3',  title: 'АД00',           country: 'RU', standard: 'ГОСТ 4784'  },
+  { id: 'da4',  title: 'A1080',          country: 'JP', standard: 'JIS H4000'  },
+  { id: 'da5',  title: 'L-3001',         country: 'GB', standard: 'BS 1470'    },
+  { id: 'da6',  title: 'AlMin99,8',      country: 'DE', standard: 'DIN 1712'   },
+  { id: 'da7',  title: 'A91080',         country: 'USA', standard: 'UNS'       },
+  { id: 'da8',  title: 'EN AW-1080',     country: 'EU', standard: 'EN 573-3'   },
+  { id: 'da9',  title: 'А99,8',          country: 'FR', standard: 'NF'         },
+  { id: 'da10', title: 'АД0ОЧ',          country: 'RU', standard: 'ГОСТ 11069' },
+  { id: 'da11', title: 'Al 99.8',        country: 'CH', standard: 'SN 185-40'  },
+  { id: 'da12', title: 'P-1080',         country: 'IT', standard: 'UNI 9006'   },
+  { id: 'da13', title: 'A-U4G1',         country: 'FR', standard: 'NF A50-411' },
+];
+
+// ─────────────────────────────────────────────────────────────────────
 // STATE
 // ─────────────────────────────────────────────────────────────────────
 const state = {
@@ -106,10 +250,14 @@ async function init() {
   setupTabs();
   setupHistory();
 
+  document.getElementById('btnDemo').addEventListener('click', loadDemoMaterial);
+
   const params = new URLSearchParams(window.location.search);
   const id = params.get('id');
 
-  if (id) {
+  if (id === 'demo') {
+    loadDemoMaterial();
+  } else if (id) {
     await loadMaterial(id);
   } else {
     await loadDefaultMaterial();
@@ -242,8 +390,9 @@ function navigateTo(id) {
 function setupHistory() {
   window.addEventListener('popstate', (e) => {
     const id = e.state?.id || new URLSearchParams(window.location.search).get('id');
-    if (id) loadMaterial(id);
-    else     loadDefaultMaterial();
+    if (id === 'demo') loadDemoMaterial();
+    else if (id)       loadMaterial(id);
+    else               loadDefaultMaterial();
   });
 }
 
@@ -315,6 +464,36 @@ async function loadDefaultMaterial() {
   } catch (err) {
     showGlobalError(`Ошибка поиска материала: ${err.message}`, loadDefaultMaterial);
   }
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// LOAD DEMO — no API, uses hardcoded DEMO_* constants
+// ─────────────────────────────────────────────────────────────────────
+function loadDemoMaterial() {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get('id') !== 'demo') {
+    url.searchParams.set('id', 'demo');
+    history.pushState({ id: 'demo' }, '', url.toString());
+  }
+
+  state.currentId       = 'demo-aluminium-4004';
+  state.currentMaterial = DEMO_MATERIAL;
+  state.mechProps       = DEMO_MECH_PROPS;
+  state.physProps       = DEMO_PHYS_PROPS;
+  state.analogs         = DEMO_ANALOGS;
+  state.filters         = { tempChip: null, heatTreatment: '', shape: '', property: '' };
+  state.activeTab       = 'mechanical';
+
+  document.getElementById('materialSearch').value = DEMO_MATERIAL.title;
+
+  // Reset active tab UI
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelector('.tab-btn[data-tab="mechanical"]')?.classList.add('active');
+
+  renderBreadcrumbs(DEMO_MATERIAL);
+  renderCardHeader(DEMO_MATERIAL, true); // true = show demo banner
+  renderSidebar(DEMO_MATERIAL, DEMO_ANALOGS);
+  renderActiveTab();
 }
 
 async function loadMaterial(id, basicHint) {
@@ -510,7 +689,7 @@ function renderBreadcrumbs(material) {
 // ─────────────────────────────────────────────────────────────────────
 // RENDER: CARD HEADER
 // ─────────────────────────────────────────────────────────────────────
-function renderCardHeader(material) {
+function renderCardHeader(material, isDemo = false) {
   const badges = [];
   if (material.policy === 'Restricted') {
     badges.push('<span class="badge badge-proprietary">Proprietary</span>');
@@ -542,7 +721,7 @@ function renderCardHeader(material) {
       ${imgHtml}
       <div class="card-header-info">
         <div class="card-title-row">
-          <h1 class="card-title">${esc(material.title)}</h1>
+          <h1 class="card-title">${esc(material.title)}${isDemo ? '<span class="demo-banner">DEMO</span>' : ''}</h1>
           <div class="card-badges">${badges.join('')}</div>
         </div>
         <div class="card-meta">
@@ -574,9 +753,9 @@ function renderSidebar(material, analogs) {
   });
 
   const quickKeys = [
-    { keys: ['yield strength', 'предел текучести', 'tensile yield'], label: 'Предел текучести' },
-    { keys: ['tensile strength', 'прочность', 'uts', 'ultimate'], label: 'Прочность' },
-    { keys: ['elongation', 'удлинение'], label: 'Удлинение' },
+    { keys: ['yield strength', 'предел текучести', 'tensile yield', 'rp0.2'], label: 'Предел текучести' },
+    { keys: ['tensile strength', 'предел прочности', 'uts', 'ultimate'], label: 'Прочность' },
+    { keys: ['elongation', 'удлинение', 'относительное удлинение'], label: 'Удлинение' },
     { keys: ['density', 'плотность'], label: 'Плотность' },
     { keys: ['elastic modulus', "young's modulus", 'модуль упругости', 'модуль юнга'], label: 'Модуль упругости' },
   ];
@@ -708,7 +887,13 @@ function normalizeProps(props, material, category) {
     const rows = [];
     props.forEach(group => {
       rows.push({ isGroup: true, name: group.name || group.groupName || 'Свойства', source: group.source });
-      (group.properties || []).forEach(p => rows.push({ isGroup: false, ...p }));
+      (group.properties || []).forEach(p => rows.push({
+        isGroup: false,
+        // Inherit form/heatTreatment from group so filters work
+        form:         p.form         || group.form,
+        heatTreatment: p.heatTreatment || group.heatTreatment,
+        ...p,
+      }));
     });
     return rows;
   }
@@ -872,13 +1057,16 @@ function buildPropsTable(rows) {
       return `<tr class="group-row"><td colspan="5">${esc(r.name)}${r.source ? `<span class="group-src">— ${esc(r.source)}</span>` : ''}</td></tr>`;
     }
     const temp    = r.temperature ?? r.temp;
+    const tempCell = r.tempLabel
+      ? `<span class="temp-label-text">${esc(r.tempLabel)}</span>`
+      : (temp != null ? fmt(temp) : '<span class="dash">—</span>');
     const name    = r.name || r.propertyName || r.attributeName || '—';
     const valStr  = formatValue(r);
     const unit    = r.unit || r.unitCode || '';
     const note    = r.note || r.description || '';
     return `<tr class="data-row">
       <td>${esc(name)}</td>
-      <td class="temp-cell">${temp != null ? fmt(temp) : '<span class="dash">—</span>'}</td>
+      <td class="temp-cell">${tempCell}</td>
       <td class="val-cell">${valStr}</td>
       <td class="unit-cell">${esc(unit)}</td>
       <td class="note-cell">${esc(note)}</td>
@@ -898,12 +1086,55 @@ function renderCompositionTab(el, material) {
     return;
   }
 
+  const hasCAS = elements.some(e => e.casNumber != null);
+
   // Find base element
   let base = elements.find(e => e.base);
   if (!base) {
-    base = elements.reduce((max, e) => (e.nominal ?? 0) > (max?.nominal ?? 0) ? e : max, null);
+    base = elements.reduce((mx, e) => (e.nominal ?? e.value ?? e.min ?? 0) > (mx?.nominal ?? mx?.value ?? mx?.min ?? 0) ? e : mx, null);
   }
 
+  const ref = material._compositionRef || '';
+
+  if (hasCAS) {
+    // Extended view with CAS / critical raw / conflict minerals columns
+    el.innerHTML = `
+      ${ref ? `<div class="comp-ref-bar"><span class="comp-ref-label">Ссылка</span> ${esc(ref)}</div>` : ''}
+      <div class="table-wrap">
+        <table class="composition-table comp-extended">
+          <thead>
+            <tr>
+              <th>Критерий</th>
+              <th>Значение</th>
+              <th>Ед.</th>
+              <th>Номер CAS</th>
+              <th>Критическое сырьё</th>
+              <th>Конфликтные минералы</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${elements.map(e => {
+              const sym     = esc(e.element || e.symbol || e.name || '');
+              const valStr  = formatValue(e);
+              const critical = e.criticalRaw    ? '<span class="flag-yes">Да</span>'              : '<span class="dash">—</span>';
+              const conflict = e.conflictMineral ? '<span class="flag-conflict">Указано в перечне</span>' : '<span class="dash">—</span>';
+              return `<tr${e.base ? ' class="base-row"' : ''}>
+                <td><strong>${sym}</strong></td>
+                <td class="val-cell">${valStr}</td>
+                <td class="unit-cell">%</td>
+                <td class="text-muted">${e.casNumber ? esc(e.casNumber) : '<span class="dash">—</span>'}</td>
+                <td>${critical}</td>
+                <td>${conflict}</td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+      ${base ? `<div class="comp-base-note mt8">Основа: <strong>${esc(base.element || base.symbol || base.name)}</strong></div>` : ''}`;
+    return;
+  }
+
+  // Standard min/max/nominal view
   const rows = elements
     .filter(e => !e.base)
     .sort((a, b) => (b.nominal ?? b.max ?? 0) - (a.nominal ?? a.max ?? 0));
@@ -918,8 +1149,8 @@ function renderCompositionTab(el, material) {
           ${rows.map(e => `
             <tr>
               <td><strong>${esc(e.element || e.symbol || e.name)}</strong></td>
-              <td>${e.min  != null ? fmt(e.min)  : '<span class="dash">—</span>'}</td>
-              <td>${e.max  != null ? fmt(e.max)  : '<span class="dash">—</span>'}</td>
+              <td>${e.min     != null ? fmt(e.min)     : '<span class="dash">—</span>'}</td>
+              <td>${e.max     != null ? fmt(e.max)     : '<span class="dash">—</span>'}</td>
               <td>${e.nominal != null ? fmt(e.nominal) : '<span class="dash">—</span>'}</td>
             </tr>`).join('')}
           ${base ? `
