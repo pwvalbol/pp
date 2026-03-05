@@ -1,0 +1,994 @@
+/* =====================================================================
+   ТМиК Material Card — JavaScript
+   ===================================================================== */
+
+'use strict';
+
+// ─────────────────────────────────────────────────────────────────────
+// CONSTANTS
+// ─────────────────────────────────────────────────────────────────────
+const API_BASE = 'https://tmik.dev.igatec.com/api';
+const DEFAULT_MATERIAL_TITLE = 'Aluminium 4004';
+
+const TEMP_CHIPS = [
+  { label: '≤ 0 °C',    min: -Infinity, max: 0 },
+  { label: '0–30 °C',   min: 0,         max: 30 },
+  { label: '30–100 °C', min: 30,        max: 100 },
+  { label: '100–300 °C',min: 100,       max: 300 },
+  { label: '≥ 300 °C',  min: 300,       max: Infinity },
+];
+
+// ─────────────────────────────────────────────────────────────────────
+// STATE
+// ─────────────────────────────────────────────────────────────────────
+const state = {
+  currentId:       null,
+  currentMaterial: null,
+  mechProps:       null,
+  physProps:       null,
+  analogs:         null,
+  activeTab:       'mechanical',
+  selectedItem:    null,
+  filters: {
+    tempChip:      null,
+    heatTreatment: '',
+    shape:         '',
+    property:      '',
+  },
+};
+
+// ─────────────────────────────────────────────────────────────────────
+// API HELPER
+// ─────────────────────────────────────────────────────────────────────
+async function api(path, options = {}) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  });
+  if (!res.ok) {
+    const err = new Error(`HTTP ${res.status}`);
+    err.status = res.status;
+    err.path   = path;
+    throw err;
+  }
+  return res.json();
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// UTILITIES
+// ─────────────────────────────────────────────────────────────────────
+function esc(str) {
+  if (str == null) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function highlight(text, query) {
+  if (!query) return esc(text);
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return esc(text).replace(new RegExp(`(${escaped})`, 'gi'), '<mark>$1</mark>');
+}
+
+function formatValue({ min, max, value, qualifier } = {}) {
+  if (qualifier === 'gte' || qualifier === 'GTE') return `≥ ${fmt(value)}`;
+  if (qualifier === 'lte' || qualifier === 'LTE') return `≤ ${fmt(value)}`;
+  if (min != null && max != null) return `${fmt(min)} – ${fmt(max)}`;
+  if (value != null) return fmt(value);
+  return '<span class="dash">—</span>';
+}
+
+function fmt(n) {
+  if (n == null) return '—';
+  if (typeof n === 'number') return n.toLocaleString('ru-RU');
+  return String(n);
+}
+
+function fmtDate(ts) {
+  if (!ts) return '—';
+  return new Date(ts).toLocaleDateString('ru-RU', { year: 'numeric', month: '2-digit' });
+}
+
+function dash(val) {
+  return val != null && val !== '' ? esc(val) : '<span class="dash">—</span>';
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// INIT
+// ─────────────────────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', init);
+
+async function init() {
+  setupSearch();
+  setupTabs();
+  setupHistory();
+
+  const params = new URLSearchParams(window.location.search);
+  const id = params.get('id');
+
+  if (id) {
+    await loadMaterial(id);
+  } else {
+    await loadDefaultMaterial();
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// SEARCH
+// ─────────────────────────────────────────────────────────────────────
+let searchTimer = null;
+
+function setupSearch() {
+  const input    = document.getElementById('materialSearch');
+  const dropdown = document.getElementById('searchDropdown');
+  const btnOpen  = document.getElementById('btnOpen');
+  const wrap     = document.getElementById('searchWrap');
+
+  input.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => performSearch(input.value.trim()), 300);
+  });
+
+  input.addEventListener('focus', () => {
+    if (input.value.trim()) performSearch(input.value.trim());
+    else performSearch('');
+  });
+
+  input.addEventListener('keydown', (e) => {
+    const items = dropdown.querySelectorAll('.dd-item');
+    const focused = dropdown.querySelector('.dd-item.focused');
+    let idx = Array.from(items).indexOf(focused);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (idx < items.length - 1) {
+        focused?.classList.remove('focused');
+        items[idx + 1].classList.add('focused');
+        items[idx + 1].scrollIntoView({ block: 'nearest' });
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (idx > 0) {
+        focused?.classList.remove('focused');
+        items[idx - 1].classList.add('focused');
+        items[idx - 1].scrollIntoView({ block: 'nearest' });
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const active = focused || items[0];
+      if (active) active.click();
+    } else if (e.key === 'Escape') {
+      dropdown.classList.add('hidden');
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!wrap.contains(e.target)) dropdown.classList.add('hidden');
+  });
+
+  btnOpen.addEventListener('click', () => {
+    if (state.selectedItem) navigateTo(state.selectedItem.id);
+  });
+}
+
+async function performSearch(query) {
+  const dropdown = document.getElementById('searchDropdown');
+  dropdown.classList.remove('hidden');
+  dropdown.innerHTML = '<div class="dd-loading">Поиск</div>';
+
+  try {
+    const filters = query
+      ? [{ field: 'title', value: query, operation: 'CONTAINS' }]
+      : [];
+
+    const body = {
+      exceptState: 'Archived',
+      paginating: { pageSize: 30, page: 1, filters, sorting: [] },
+      withAnalogs: false, withAttributes: false, withClasses: true,
+      withDefinedBy: false, withElements: false, withMasterMaterials: false,
+      withTargets: false, withTechnologies: false, withTests: false,
+    };
+
+    const res   = await api('/tmik/master-materials/paged', { method: 'POST', body: JSON.stringify(body) });
+    const items = res.data || [];
+
+    if (!items.length) {
+      dropdown.innerHTML = '<div class="dd-empty">Ничего не найдено</div>';
+      return;
+    }
+
+    dropdown.innerHTML = items.map(item => {
+      const cls = item.classes?.[0]?.title ? esc(item.classes[0].title) : '';
+      return `
+        <div class="dd-item" data-id="${esc(item.id)}" data-title="${esc(item.title)}">
+          <div style="flex:1;min-width:0;">
+            <span class="dd-item-title">${highlight(item.title, query)}</span>
+            ${item.code ? `<span class="dd-item-code"> ${esc(item.code)}</span>` : ''}
+          </div>
+          ${cls ? `<span class="dd-item-class">${cls}</span>` : ''}
+        </div>
+      `;
+    }).join('');
+
+    dropdown.querySelectorAll('.dd-item').forEach(el => {
+      el.addEventListener('click', () => {
+        const id    = el.dataset.id;
+        const title = el.dataset.title;
+        document.getElementById('materialSearch').value = title;
+        state.selectedItem = { id, title };
+        dropdown.classList.add('hidden');
+        navigateTo(id);
+      });
+    });
+
+  } catch (err) {
+    dropdown.innerHTML = `<div class="dd-empty">Ошибка: ${esc(err.message)}</div>`;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// HISTORY / NAVIGATION
+// ─────────────────────────────────────────────────────────────────────
+function navigateTo(id) {
+  if (id === state.currentId) return;
+  const url = new URL(window.location.href);
+  url.searchParams.set('id', id);
+  history.pushState({ id }, '', url.toString());
+  loadMaterial(id);
+}
+
+function setupHistory() {
+  window.addEventListener('popstate', (e) => {
+    const id = e.state?.id || new URLSearchParams(window.location.search).get('id');
+    if (id) loadMaterial(id);
+    else     loadDefaultMaterial();
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// TABS
+// ─────────────────────────────────────────────────────────────────────
+function setupTabs() {
+  document.getElementById('tabsBar').addEventListener('click', (e) => {
+    const btn = e.target.closest('.tab-btn');
+    if (!btn) return;
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.activeTab = btn.dataset.tab;
+    renderActiveTab();
+  });
+}
+
+function renderActiveTab() {
+  const el = document.getElementById('tabContent');
+  switch (state.activeTab) {
+    case 'mechanical':   renderMechanicalTab(el, state.mechProps, state.currentMaterial);  break;
+    case 'physical':     renderPhysicalTab(el, state.physProps, state.currentMaterial);    break;
+    case 'composition':  renderCompositionTab(el, state.currentMaterial);                  break;
+    case 'tests':        renderTestsTab(el, state.currentMaterial);                        break;
+    case 'products':     renderProductsTab(el, state.currentMaterial);                     break;
+    case 'documents':    renderDocumentsTab(el, state.currentMaterial);                    break;
+    case 'technologies': renderTechnologiesTab(el, state.currentMaterial);                 break;
+    default: el.innerHTML = emptyState('Содержимое недоступно');
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// LOAD MATERIAL — entry points
+// ─────────────────────────────────────────────────────────────────────
+async function loadDefaultMaterial() {
+  showMainSkeleton();
+  try {
+    const res = await api('/tmik/master-materials/paged', {
+      method: 'POST',
+      body: JSON.stringify({
+        exceptState: 'Archived',
+        paginating: {
+          pageSize: 1, page: 1,
+          filters: [{ field: 'title', value: DEFAULT_MATERIAL_TITLE, operation: 'CONTAINS' }],
+          sorting: [],
+        },
+        withAnalogs: true, withAttributes: true, withClasses: true,
+        withDefinedBy: true, withElements: true, withMasterMaterials: true,
+        withTargets: true, withTechnologies: true, withTests: true,
+      }),
+    });
+
+    const material = res.data?.[0];
+    if (!material) {
+      showGlobalError('Материал по умолчанию не найден', loadDefaultMaterial);
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set('id', material.id);
+    history.replaceState({ id: material.id }, '', url.toString());
+
+    await processLoadedMaterial(material);
+  } catch (err) {
+    showGlobalError(`Ошибка: ${err.message}`, loadDefaultMaterial);
+  }
+}
+
+async function loadMaterial(id) {
+  if (!id) return;
+  state.currentId = id;
+  showMainSkeleton();
+
+  try {
+    const res = await api('/tmik/master-materials/paged', {
+      method: 'POST',
+      body: JSON.stringify({
+        exceptState: 'Archived',
+        paginating: {
+          pageSize: 1, page: 1,
+          filters: [{ field: 'id', value: id, operation: 'EQUALS' }],
+          sorting: [],
+        },
+        withAnalogs: true, withAttributes: true, withClasses: true,
+        withDefinedBy: true, withElements: true, withMasterMaterials: true,
+        withTargets: true, withTechnologies: true, withTests: true,
+      }),
+    });
+
+    const material = res.data?.[0];
+    if (!material) {
+      showGlobalError('Материал не найден', () => loadMaterial(id));
+      return;
+    }
+    await processLoadedMaterial(material);
+  } catch (err) {
+    showGlobalError(`Ошибка загрузки: ${err.message}`, () => loadMaterial(id));
+  }
+}
+
+async function processLoadedMaterial(material) {
+  state.currentMaterial = material;
+  state.currentId       = material.id;
+  state.filters         = { tempChip: null, heatTreatment: '', shape: '', property: '' };
+
+  // Update search input
+  document.getElementById('materialSearch').value = material.title || '';
+
+  // Render synchronous parts immediately
+  renderBreadcrumbs(material);
+  renderCardHeader(material);
+  renderSidebarSkeleton();
+
+  // Tab skeleton
+  const tabContent = document.getElementById('tabContent');
+  tabContent.innerHTML = `<div class="sk-block" style="height:200px;margin:0;border-radius:4px;"></div>`;
+
+  // Parallel async loads
+  const [mechRes, physRes, analogsRes] = await Promise.allSettled([
+    fetchMechProps(material.id),
+    fetchPhysProps(material.id),
+    api(`/master-materials/${material.id}/analogs`, { method: 'POST', body: '{}' })
+      .catch(() => api(`/master-materials/master/${material.id}/analogs`, { method: 'POST', body: '{}' }))
+      .catch(() => null),
+  ]);
+
+  state.mechProps = mechRes.status === 'fulfilled' ? mechRes.value : null;
+  state.physProps = physRes.status === 'fulfilled' ? physRes.value : null;
+  state.analogs   = analogsRes.status === 'fulfilled' ? analogsRes.value : null;
+
+  renderSidebar(material, state.analogs);
+  renderActiveTab();
+}
+
+async function fetchMechProps(id) {
+  return api(`/master-materials/${id}/mechanical-properties`)
+    .catch(() => api(`/master-materials/master/${id}/mechanical-properties`));
+}
+
+async function fetchPhysProps(id) {
+  return api(`/master-materials/${id}/physical-properties`)
+    .catch(() => api(`/master-materials/master/${id}/physical-properties`));
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// RENDER: SKELETONS / GLOBAL ERROR
+// ─────────────────────────────────────────────────────────────────────
+function showMainSkeleton() {
+  document.getElementById('breadcrumbs').innerHTML = '<div class="sk-line" style="width:320px;height:14px;"></div>';
+  document.getElementById('cardHeader').innerHTML  = `
+    <div class="sk-header-block">
+      <div class="sk-line" style="width:220px;height:26px;margin-bottom:10px;"></div>
+      <div class="sk-line" style="width:380px;height:14px;margin-bottom:8px;"></div>
+      <div class="sk-line" style="width:260px;height:14px;"></div>
+    </div>`;
+  document.getElementById('tabContent').innerHTML  = '<div class="sk-block" style="height:200px;border-radius:4px;"></div>';
+  renderSidebarSkeleton();
+}
+
+function renderSidebarSkeleton() {
+  document.getElementById('sidebar').innerHTML = `
+    <div class="sidebar-card">
+      <div class="sidebar-card-header">Кратко о свойствах</div>
+      <div class="sidebar-card-body">
+        ${[100, 80, 90].map(w => `<div class="sk-line" style="width:${w}%;height:12px;margin-bottom:8px;"></div>`).join('')}
+      </div>
+    </div>
+    <div class="sidebar-card">
+      <div class="sidebar-card-header">Перекрёстные ссылки</div>
+      <div class="sidebar-card-body"><div class="sk-line" style="width:60%;height:12px;"></div></div>
+    </div>`;
+}
+
+function showGlobalError(msg, retryFn) {
+  const html = `
+    <div class="error-block">
+      <div class="error-msg">${esc(msg)}</div>
+      <button class="btn-retry" id="retryBtn">Повторить</button>
+    </div>`;
+  document.getElementById('cardHeader').innerHTML  = html;
+  document.getElementById('tabContent').innerHTML  = '';
+  document.getElementById('sidebar').innerHTML     = '';
+  document.getElementById('breadcrumbs').innerHTML = '';
+  document.getElementById('retryBtn')?.addEventListener('click', retryFn);
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// RENDER: BREADCRUMBS
+// ─────────────────────────────────────────────────────────────────────
+function renderBreadcrumbs(material) {
+  const parts = [{ label: 'Главная', href: '/' }];
+
+  const classes = material.classes || material.rootClasses || [];
+  classes.forEach(cls => {
+    if (cls?.title) parts.push({ label: cls.title });
+  });
+  parts.push({ label: material.title, current: true });
+
+  const el = document.getElementById('breadcrumbs');
+  el.innerHTML = parts.map((p, i) => {
+    const sep = i > 0 ? '<span class="bc-sep">›</span>' : '';
+    if (p.current) return `${sep}<span class="bc-current">${esc(p.label)}</span>`;
+    if (p.href)    return `${sep}<a href="${esc(p.href)}">${esc(p.label)}</a>`;
+    return `${sep}<span>${esc(p.label)}</span>`;
+  }).join(' ');
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// RENDER: CARD HEADER
+// ─────────────────────────────────────────────────────────────────────
+function renderCardHeader(material) {
+  const badges = [];
+  if (material.policy === 'Restricted') {
+    badges.push('<span class="badge badge-proprietary">Proprietary</span>');
+  }
+  const state_ = (material.lifecycleState || '').toLowerCase();
+  if (state_ === 'released') badges.push('<span class="badge badge-released">Released</span>');
+  else if (state_ === 'draft') badges.push('<span class="badge badge-draft">Draft</span>');
+  else if (state_ === 'archived') badges.push('<span class="badge badge-archived">Archived</span>');
+
+  const owner = material.owner;
+  const ownerName = owner
+    ? [owner.firstName, owner.lastName].filter(Boolean).join(' ') || owner.username || ''
+    : '';
+
+  const classes = (material.classes || material.rootClasses || []);
+  const groupPath = classes.map(c => esc(c.title)).join(' / ');
+
+  const stdCountry = [material.country, material.standard].filter(Boolean).join(' • ');
+
+  let imgHtml = '';
+  if (material.images?.length) {
+    const imgId = material.images[0];
+    imgHtml = `<img class="card-header-img" src="${API_BASE}/image-service/api/${esc(imgId)}" alt="Фото материала" onerror="this.style.display='none'">`;
+  }
+
+  const el = document.getElementById('cardHeader');
+  el.innerHTML = `
+    <div class="card-header-inner">
+      ${imgHtml}
+      <div class="card-header-info">
+        <div class="card-title-row">
+          <h1 class="card-title">${esc(material.title)}</h1>
+          <div class="card-badges">${badges.join('')}</div>
+        </div>
+        <div class="card-meta">
+          ${stdCountry ? `<span class="card-meta-item"><span class="card-meta-label">Страна/Стандарт:</span> ${esc(stdCountry)}</span>` : ''}
+          ${material.code ? `<span class="card-meta-item"><span class="card-meta-label">Код:</span> ${esc(material.code)}</span>` : ''}
+          ${ownerName   ? `<span class="card-meta-item"><span class="card-meta-label">Владелец:</span> ${esc(ownerName)}</span>` : ''}
+          ${groupPath   ? `<span class="card-meta-item"><span class="card-meta-label">Группа:</span> ${groupPath}</span>` : ''}
+          ${material.description ? `<span class="card-meta-item" style="flex-basis:100%;margin-top:4px;">${esc(material.description)}</span>` : ''}
+        </div>
+      </div>
+    </div>`;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// RENDER: SIDEBAR
+// ─────────────────────────────────────────────────────────────────────
+function renderSidebar(material, analogs) {
+  const el = document.getElementById('sidebar');
+
+  // --- Quick props from attributes ---
+  let quickPropsHtml = '';
+  const attrs = material.attributes || [];
+
+  // Extract common key properties
+  const propMap = {};
+  attrs.forEach(a => {
+    const key = (a.name || a.attributeName || '').toLowerCase();
+    if (key) propMap[key] = a;
+  });
+
+  const quickKeys = [
+    { keys: ['yield strength', 'предел текучести', 'tensile yield'], label: 'Предел текучести' },
+    { keys: ['tensile strength', 'прочность', 'uts', 'ultimate'], label: 'Прочность' },
+    { keys: ['elongation', 'удлинение'], label: 'Удлинение' },
+    { keys: ['density', 'плотность'], label: 'Плотность' },
+    { keys: ['elastic modulus', "young's modulus", 'модуль упругости', 'модуль юнга'], label: 'Модуль упругости' },
+  ];
+
+  const found = [];
+  quickKeys.forEach(qk => {
+    for (const k of qk.keys) {
+      for (const [atKey, a] of Object.entries(propMap)) {
+        if (atKey.includes(k)) {
+          found.push({ label: qk.label, val: formatValue(a), unit: esc(a.unit || '') });
+          return;
+        }
+      }
+    }
+  });
+
+  // Also show density from material root
+  if (material.density != null && !found.find(f => f.label === 'Плотность')) {
+    found.push({ label: 'Плотность', val: fmt(material.density), unit: 'г/см³' });
+  }
+
+  if (found.length) {
+    quickPropsHtml = `<div class="qp-list">${
+      found.map(f => `
+        <div class="qp-item">
+          <span class="qp-name">${esc(f.label)}</span>
+          <span><span class="qp-val">${f.val}</span> <span class="qp-unit">${f.unit}</span></span>
+        </div>`).join('')
+    }</div>`;
+  } else {
+    quickPropsHtml = `<div class="text-muted" style="font-size:12px;">Данные загружаются из вкладок свойств</div>`;
+  }
+
+  // --- Analogs / Cross refs ---
+  const analogList = Array.isArray(analogs) ? analogs : (analogs?.data || []);
+  const analogCount = analogList.length || material.analogs?.length || 0;
+  const officialCount = analogList.filter(a => a.type === 'official' || a.analogType === 'official').length;
+  const otherCount    = Math.max(0, analogCount - officialCount);
+
+  const crossrefsHtml = `
+    <div class="crossref-counts">
+      <span class="crossref-pill">[<strong>${analogCount}</strong>] Все</span>
+      <span class="crossref-pill">[<strong>${officialCount}</strong>] Официальные</span>
+      <span class="crossref-pill">[<strong>${otherCount}</strong>] Другое</span>
+    </div>
+    <button class="btn-crossref" onclick="alert('Таблицы аналогов: раздел в разработке')">Таблицы аналогов</button>`;
+
+  // --- Tracker ---
+  const updatedStr = material.updatedOn ? fmtDate(material.updatedOn) : '—';
+  const createdStr = material.createdOn ? fmtDate(material.createdOn) : '—';
+  const trackerHtml = `
+    <div class="tracker-item"><strong>Обновлено:</strong> ${updatedStr}</div>
+    <div class="tracker-item"><strong>Создано:</strong>   ${createdStr}</div>
+    ${material.lifecycleState ? `<div class="tracker-item" style="margin-top:8px;"><strong>Состояние:</strong> ${esc(material.lifecycleState)}</div>` : ''}`;
+
+  // --- Suppliers ---
+  const sellers = material.sellers || [];
+  let suppliersHtml = '';
+  if (sellers.length) {
+    suppliersHtml = `<div class="suppliers-list">${
+      sellers.slice(0, 5).map(s => `
+        <div class="supplier-item"><span>${esc(s.name || s.title || 'Поставщик')}</span><span>${esc(s.country || '')}</span></div>
+      `).join('')
+    }${sellers.length > 5 ? `<div class="text-muted" style="font-size:12px;margin-top:4px;">+${sellers.length - 5} ещё</div>` : ''}
+    </div>`;
+  } else {
+    suppliersHtml = '<div class="text-muted" style="font-size:12px;">Нет данных</div>';
+  }
+
+  el.innerHTML = `
+    <div class="sidebar-card">
+      <div class="sidebar-card-header">Кратко о свойствах</div>
+      <div class="sidebar-card-body">${quickPropsHtml}</div>
+    </div>
+    <div class="sidebar-card">
+      <div class="sidebar-card-header">Перекрёстные ссылки</div>
+      <div class="sidebar-card-body">${crossrefsHtml}</div>
+    </div>
+    <div class="sidebar-card">
+      <div class="sidebar-card-header">Трекер</div>
+      <div class="sidebar-card-body">${trackerHtml}</div>
+    </div>
+    <div class="sidebar-card">
+      <div class="sidebar-card-header">Поставщики <span class="supplier-beta-tag">бета</span></div>
+      <div class="sidebar-card-body">${suppliersHtml}</div>
+    </div>`;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// RENDER: MECHANICAL PROPERTIES TAB
+// ─────────────────────────────────────────────────────────────────────
+function renderMechanicalTab(el, props, material) {
+  if (!props && !material?.attributes?.length) {
+    el.innerHTML = `<div class="error-block">
+      <div class="error-msg">Механические свойства недоступны для этого материала</div>
+      <button class="btn-retry" onclick="retryMechProps()">Повторить</button>
+    </div>`;
+    window.retryMechProps = async () => {
+      el.innerHTML = '<div class="sk-block" style="height:200px;border-radius:4px;"></div>';
+      const res = await Promise.allSettled([fetchMechProps(state.currentId)]);
+      state.mechProps = res[0].status === 'fulfilled' ? res[0].value : null;
+      renderMechanicalTab(el, state.mechProps, state.currentMaterial);
+    };
+    return;
+  }
+
+  const rows = normalizeProps(props, material, 'mechanical');
+  renderPropsTab(el, rows, 'mechanical');
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// RENDER: PHYSICAL PROPERTIES TAB
+// ─────────────────────────────────────────────────────────────────────
+function renderPhysicalTab(el, props, material) {
+  if (!props && !material?.attributes?.length) {
+    el.innerHTML = emptyState('Физические свойства недоступны для этого материала');
+    return;
+  }
+  const rows = normalizeProps(props, material, 'physical');
+  renderPropsTab(el, rows, 'physical');
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// NORMALIZE PROPS (handle multiple API response shapes)
+// ─────────────────────────────────────────────────────────────────────
+function normalizeProps(props, material, category) {
+  // Attempt 1: array of property groups [{name, source, properties:[...]}]
+  if (Array.isArray(props) && props.length && props[0]?.properties) {
+    const rows = [];
+    props.forEach(group => {
+      rows.push({ isGroup: true, name: group.name || group.groupName || 'Свойства', source: group.source });
+      (group.properties || []).forEach(p => rows.push({ isGroup: false, ...p }));
+    });
+    return rows;
+  }
+
+  // Attempt 2: flat array of properties
+  if (Array.isArray(props) && props.length && (props[0]?.name || props[0]?.propertyName)) {
+    const groups = {};
+    props.forEach(p => {
+      const g = p.groupName || p.group || 'Свойства';
+      if (!groups[g]) groups[g] = [];
+      groups[g].push(p);
+    });
+    const rows = [];
+    Object.entries(groups).forEach(([g, items]) => {
+      rows.push({ isGroup: true, name: g, source: items[0]?.source });
+      items.forEach(p => rows.push({ isGroup: false, name: p.name || p.propertyName, ...p }));
+    });
+    return rows;
+  }
+
+  // Attempt 3: {data: [...]} shape
+  if (props?.data && Array.isArray(props.data)) {
+    return normalizeProps(props.data, material, category);
+  }
+
+  // Attempt 4: attributes from material object
+  if (material?.attributes?.length) {
+    const relevant = material.attributes.filter(a => {
+      const cat = (a.category || '').toLowerCase();
+      if (category === 'mechanical') return !cat || cat.includes('mech') || cat.includes('tensile') || cat.includes('strength');
+      if (category === 'physical')   return cat.includes('phys') || cat.includes('thermal') || cat.includes('density');
+      return true;
+    });
+    if (relevant.length) {
+      const rows = [{ isGroup: true, name: 'Из атрибутов материала', source: '' }];
+      relevant.forEach(a => rows.push({ isGroup: false, name: a.name || a.attributeName, ...a }));
+      return rows;
+    }
+    // All attributes if no category match
+    const rows = [{ isGroup: true, name: 'Атрибуты', source: '' }];
+    material.attributes.forEach(a => rows.push({ isGroup: false, name: a.name || a.attributeName, ...a }));
+    return rows;
+  }
+
+  return [];
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// RENDER PROPS TAB (shared for mech + phys)
+// ─────────────────────────────────────────────────────────────────────
+function renderPropsTab(el, allRows, tabKey) {
+  if (!allRows.length) {
+    el.innerHTML = emptyState('Данные свойств отсутствуют');
+    return;
+  }
+
+  // Collect filter options
+  const heatTreatments = [...new Set(allRows.filter(r => !r.isGroup && r.heatTreatment).map(r => r.heatTreatment))];
+  const shapes         = [...new Set(allRows.filter(r => !r.isGroup && r.form).map(r => r.form))];
+  const propNames      = [...new Set(allRows.filter(r => !r.isGroup && r.name).map(r => r.name))];
+
+  const f = state.filters;
+
+  function filterRows(rows) {
+    return rows.filter(r => {
+      if (r.isGroup) return true;
+      if (f.tempChip != null) {
+        const chip = TEMP_CHIPS[f.tempChip];
+        const t = r.temperature ?? r.temp;
+        if (t == null || t < chip.min || t > chip.max) return false;
+      }
+      if (f.heatTreatment && r.heatTreatment !== f.heatTreatment) return false;
+      if (f.shape         && r.form !== f.shape)                   return false;
+      if (f.property      && r.name !== f.property)                return false;
+      return true;
+    }).filter((r, i, arr) => {
+      // Remove group rows with no following data rows
+      if (!r.isGroup) return true;
+      const next = arr[i + 1];
+      return next && !next.isGroup;
+    });
+  }
+
+  function rebuild() {
+    const filtered = filterRows(allRows);
+    tableEl.innerHTML = buildPropsTable(filtered);
+  }
+
+  el.innerHTML = `
+    <div class="filters-bar" id="filtersBar_${tabKey}">
+      <div class="filter-group">
+        <span class="filter-label">Температура:</span>
+        <div class="chips" id="tempChips_${tabKey}">
+          ${TEMP_CHIPS.map((c, i) => `<button class="chip${f.tempChip === i ? ' active' : ''}" data-idx="${i}">${esc(c.label)}</button>`).join('')}
+        </div>
+      </div>
+      ${heatTreatments.length ? `
+        <div class="filter-group">
+          <span class="filter-label">Термообработка:</span>
+          <select class="filter-select" id="htSelect_${tabKey}">
+            <option value="">Все</option>
+            ${heatTreatments.map(h => `<option value="${esc(h)}" ${f.heatTreatment === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}
+          </select>
+        </div>` : ''}
+      ${shapes.length ? `
+        <div class="filter-group">
+          <span class="filter-label">Форма:</span>
+          <select class="filter-select" id="shapeSelect_${tabKey}">
+            <option value="">Все</option>
+            ${shapes.map(s => `<option value="${esc(s)}" ${f.shape === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+          </select>
+        </div>` : ''}
+      ${propNames.length > 3 ? `
+        <div class="filter-group">
+          <span class="filter-label">Свойство:</span>
+          <select class="filter-select" id="propSelect_${tabKey}">
+            <option value="">Все</option>
+            ${propNames.map(p => `<option value="${esc(p)}" ${f.property === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}
+          </select>
+        </div>` : ''}
+    </div>
+    <div class="table-wrap"><table class="props-table" id="propsTable_${tabKey}">${buildPropsTable(filterRows(allRows))}</table></div>`;
+
+  const tableEl = document.getElementById(`propsTable_${tabKey}`);
+
+  // Temp chips
+  document.getElementById(`tempChips_${tabKey}`).querySelectorAll('.chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = parseInt(btn.dataset.idx, 10);
+      if (f.tempChip === idx) { f.tempChip = null; btn.classList.remove('active'); }
+      else {
+        document.querySelectorAll(`#tempChips_${tabKey} .chip`).forEach(b => b.classList.remove('active'));
+        f.tempChip = idx;
+        btn.classList.add('active');
+      }
+      rebuild();
+    });
+  });
+
+  const htSel = document.getElementById(`htSelect_${tabKey}`);
+  htSel?.addEventListener('change', () => { f.heatTreatment = htSel.value; rebuild(); });
+
+  const shapeSel = document.getElementById(`shapeSelect_${tabKey}`);
+  shapeSel?.addEventListener('change', () => { f.shape = shapeSel.value; rebuild(); });
+
+  const propSel = document.getElementById(`propSelect_${tabKey}`);
+  propSel?.addEventListener('change', () => { f.property = propSel.value; rebuild(); });
+}
+
+function buildPropsTable(rows) {
+  if (!rows.filter(r => !r.isGroup).length) {
+    return `<tr><td colspan="5" style="padding:20px;text-align:center;color:var(--text-secondary);">Нет данных по выбранным фильтрам</td></tr>`;
+  }
+  const header = `
+    <thead><tr>
+      <th>Свойство</th><th>T (°C)</th><th>Значение</th><th>Ед.изм.</th><th>Примечание</th>
+    </tr></thead>`;
+
+  const body = rows.map(r => {
+    if (r.isGroup) {
+      return `<tr class="group-row"><td colspan="5">${esc(r.name)}${r.source ? `<span class="group-src">— ${esc(r.source)}</span>` : ''}</td></tr>`;
+    }
+    const temp    = r.temperature ?? r.temp;
+    const name    = r.name || r.propertyName || r.attributeName || '—';
+    const valStr  = formatValue(r);
+    const unit    = r.unit || r.unitCode || '';
+    const note    = r.note || r.description || '';
+    return `<tr class="data-row">
+      <td>${esc(name)}</td>
+      <td class="temp-cell">${temp != null ? fmt(temp) : '<span class="dash">—</span>'}</td>
+      <td class="val-cell">${valStr}</td>
+      <td class="unit-cell">${esc(unit)}</td>
+      <td class="note-cell">${esc(note)}</td>
+    </tr>`;
+  }).join('');
+
+  return `${header}<tbody>${body}</tbody>`;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// RENDER: COMPOSITION TAB
+// ─────────────────────────────────────────────────────────────────────
+function renderCompositionTab(el, material) {
+  const elements = material?.elements || [];
+  if (!elements.length) {
+    el.innerHTML = emptyState('Данные о составе отсутствуют');
+    return;
+  }
+
+  // Find base element
+  let base = elements.find(e => e.base);
+  if (!base) {
+    base = elements.reduce((max, e) => (e.nominal ?? 0) > (max?.nominal ?? 0) ? e : max, null);
+  }
+
+  const rows = elements
+    .filter(e => !e.base)
+    .sort((a, b) => (b.nominal ?? b.max ?? 0) - (a.nominal ?? a.max ?? 0));
+
+  el.innerHTML = `
+    <div class="table-wrap">
+      <table class="composition-table">
+        <thead>
+          <tr><th>Элемент</th><th>Мин. %</th><th>Макс. %</th><th>Ном. %</th></tr>
+        </thead>
+        <tbody>
+          ${rows.map(e => `
+            <tr>
+              <td><strong>${esc(e.element || e.symbol || e.name)}</strong></td>
+              <td>${e.min  != null ? fmt(e.min)  : '<span class="dash">—</span>'}</td>
+              <td>${e.max  != null ? fmt(e.max)  : '<span class="dash">—</span>'}</td>
+              <td>${e.nominal != null ? fmt(e.nominal) : '<span class="dash">—</span>'}</td>
+            </tr>`).join('')}
+          ${base ? `
+            <tr class="base-row" style="border-top:2px solid var(--border);">
+              <td><strong>${esc(base.element || base.symbol || base.name)}</strong></td>
+              <td colspan="3" style="color:var(--text-secondary);font-size:12px;">Основа</td>
+            </tr>` : ''}
+        </tbody>
+      </table>
+    </div>
+    ${base ? `<div class="comp-base-note">Основа: <strong>${esc(base.element || base.symbol || base.name)}</strong></div>` : ''}`;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// RENDER: TESTS TAB
+// ─────────────────────────────────────────────────────────────────────
+function renderTestsTab(el, material) {
+  const tests = material?.tests || [];
+  if (!tests.length) {
+    el.innerHTML = emptyState('Данные об испытаниях отсутствуют');
+    return;
+  }
+
+  const rows = tests.map(t => `
+    <tr>
+      <td>${dash(t.name || t.title)}</td>
+      <td>${dash(t.type || t.testType)}</td>
+      <td>${t.date || t.createdOn ? fmtDate(t.date || t.createdOn) : '<span class="dash">—</span>'}</td>
+      <td>${t.status ? `<span class="status-pill status-${(t.status || '').toLowerCase()}">${esc(t.status)}</span>` : '<span class="dash">—</span>'}</td>
+    </tr>`).join('');
+
+  el.innerHTML = `
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Название</th><th>Тип</th><th>Дата</th><th>Статус</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// RENDER: PRODUCTS TAB (from material.materials[])
+// ─────────────────────────────────────────────────────────────────────
+function renderProductsTab(el, material) {
+  const mats = material?.materials || material?.relatedMaterials || [];
+  if (!mats.length) {
+    el.innerHTML = emptyState('Связанные продукты/материалы отсутствуют');
+    return;
+  }
+
+  const rows = mats.map(m => `
+    <tr>
+      <td>${dash(m.title)}</td>
+      <td>${dash(m.type)}</td>
+      <td>${dash(m.code)}</td>
+      <td>${m.lifecycleState ? `<span class="status-pill status-${(m.lifecycleState || '').toLowerCase()}">${esc(m.lifecycleState)}</span>` : '<span class="dash">—</span>'}</td>
+    </tr>`).join('');
+
+  el.innerHTML = `
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Название</th><th>Тип</th><th>Код</th><th>Состояние</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// RENDER: DOCUMENTS TAB (from material.definedBy[])
+// ─────────────────────────────────────────────────────────────────────
+function renderDocumentsTab(el, material) {
+  const docs = material?.definedBy || [];
+  if (!docs.length) {
+    el.innerHTML = emptyState('Нормативные документы отсутствуют');
+    return;
+  }
+
+  const rows = docs.map(d => `
+    <tr>
+      <td>${dash(d.code || d.number)}</td>
+      <td>${dash(d.name || d.title)}</td>
+      <td>${dash(d.standard || d.standardCode || d.type)}</td>
+    </tr>`).join('');
+
+  el.innerHTML = `
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Код</th><th>Название</th><th>Стандарт</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// RENDER: TECHNOLOGIES TAB
+// ─────────────────────────────────────────────────────────────────────
+function renderTechnologiesTab(el, material) {
+  const techs = material?.technologies || [];
+  if (!techs.length) {
+    el.innerHTML = emptyState('Технологии не указаны');
+    return;
+  }
+
+  const rows = techs.map(t => `
+    <tr>
+      <td>${dash(t.name || t.title)}</td>
+      <td>${dash(t.type || t.technologyType)}</td>
+      <td>${dash(t.description)}</td>
+    </tr>`).join('');
+
+  el.innerHTML = `
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>Технология</th><th>Тип</th><th>Описание</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// HELPERS
+// ─────────────────────────────────────────────────────────────────────
+function emptyState(msg) {
+  return `
+    <div class="empty-state">
+      <div class="empty-state-icon">📋</div>
+      <div class="empty-state-text">${esc(msg)}</div>
+    </div>`;
+}
